@@ -1,22 +1,29 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   paquete_matricula.js · v1.1.0 · I.E.T. Liceo Moderno Suesca
+   paquete_matricula.js · v1.3.0 · I.E.T. Liceo Moderno Suesca
    Paquete de matrícula para imprimir en coordinación (una familia = 3 hojas carta, a color):
      1) Ficha de matrícula (libro institucional)
      2) Acta de compromiso y aceptación de condiciones
      3) Pagaré en blanco + carta de instrucciones (FORMATO ESTÁNDAR: sin año, sin fecha, sin N° de matrícula;
         se firma una vez y sirve para las renovaciones siguientes mientras los deudores sean los mismos)
    v1.1.0: diseño más claro (recuadros de ayuda, secciones numeradas, Sí/No visibles) y pagaré estándar.
+   v1.2.0: el acta imprime los textos que ESA familia aceptó (m.textosAceptados, matricula.html v2.5.0+),
+           con «Lo más importante» en viñetas y la versión de los textos en el pie. Sin textosAceptados: igual que antes.
+   v1.3.0: BILINGÜISMO. Etiquetas en español con su traducción al inglés al lado (más pequeña, gris), títulos de las
+           hojas en los dos idiomas y el grado en inglés («SEXTO · Sixth Grade»). Los textos legales (acta, pagaré,
+           carta de instrucciones) siguen en español: es el idioma oficial de los documentos. Las fechas siguen
+           día/mes/año. inst.bilingue === false → como antes, solo español.
    Quienes contratan y firman (en físico) son LOS PADRES (o el representante legal con custodia),
    nunca un "acudiente". El estudiante firma solo el acta.
    Uso (index.html):
-     <script src="paquete_matricula.js?v=1.1.0"></script>
+     <script src="paquete_matricula.js?v=1.3.0"></script>
      PaqueteMatricula.imprimir([matricula1, ...], inst, { alTerminar: () => {...} });
    Lee los registros de la colección `matriculas` tal como los guarda matricula.html (v2.1.0 y v2.2.0+).
    Sin dependencias. No escribe nada en Firebase.
 ═══════════════════════════════════════════════════════════════════════════ */
 (function (global) {
   'use strict';
-  var VERSION = '1.1.0';
+  var VERSION = '1.3.0';
+  var BIL = true;   // bilingüismo: se pone por cada documento (inst.bilingue !== false)
 
   // ─── Textos de lo que acepta la familia (fuente única del acta impresa) ───
   var DOCS = [
@@ -42,6 +49,31 @@
   ];
 
   // ─── Utilidades ───
+  // ─── Bilingüismo ───
+  // Nombre del grado en inglés (bilingüismo). Solo para MOSTRAR: por dentro el grado sigue en español.
+  // Acepta «SEXTO», «Sexto», «SEXTO 601», «601», «6°», «PRE-JARDÍN», «TRANSICIÓN 001»…
+  function gradoIngles(n) {
+    var k = String(n == null ? '' : n).normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/GRADO/g, ' ').replace(/[^A-Z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!k) return '';
+    var w = k.replace(/\s+/g, '');
+    var T = [[/^(PREJARDIN|PREKINDER|PREKINDER)/, 'Pre-Kinder'], [/^(JARDIN|KINDER)/, 'Kinder'], [/^TRANSICION/, 'Transition'],
+      [/^PRIMERO/, 'First Grade'], [/^SEGUNDO/, 'Second Grade'], [/^TERCERO/, 'Third Grade'], [/^CUARTO/, 'Fourth Grade'], [/^QUINTO/, 'Fifth Grade'],
+      [/^SEXTO/, 'Sixth Grade'], [/^SEPTIMO/, 'Seventh Grade'], [/^OCTAVO/, 'Eighth Grade'], [/^NOVENO/, 'Ninth Grade'],
+      [/^DECIMO/, 'Tenth Grade'], [/^(ONCE|UNDECIMO)/, 'Eleventh Grade']];
+    for (var i = 0; i < T.length; i++) if (T[i][0].test(w)) return T[i][1];
+    var d = k.match(/^(\d+)/);
+    if (d) {
+      var s = d[1], g = s.length === 3 ? parseInt(s[0], 10) : (s.length === 4 ? parseInt(s.slice(0, 2), 10) : parseInt(s, 10));
+      var O = ['', 'First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth', 'Ninth', 'Tenth', 'Eleventh'];
+      if (g >= 1 && g <= 11) return O[g] + ' Grade';
+    }
+    return '';
+  }
+
+  // «Apellidos» + « · Last names» (pequeño y gris). Solo si el bilingüismo está activo.
+  function en(t) { return BIL && t ? ' <span class="en">' + esc(t) + '</span>' : ''; }
+  function gradoHtml(g) { var e = BIL ? gradoIngles(g) : ''; return '<span class="grado">' + esc(g || '') + '</span>' + (e ? ' <span class="grado-en">' + esc(e) + '</span>' : ''); }
+  function gradoTxt(g) { var e = BIL ? gradoIngles(g) : ''; return (g || '') + (e && g ? ' · ' + e : ''); }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function limpiar(s) { return String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); }
   function pad2(n) { return String(n).padStart(2, '0'); }
@@ -65,6 +97,29 @@
   function nombreEst(m) { return limpiar(m.studentName || [m.firstName, m.secondName, m.firstLastName, m.secondLastName].filter(Boolean).join(' ')).toUpperCase(); }
   function docEst(m) { return String(m.doc || m.documento || '').trim(); }
   function anio(m) { return String(m.anioLectivo || m.year || ''); }
+  function corta(v, max) { v = limpiar(v); return v.length > max ? v.slice(0, max - 1) + '…' : v; }
+
+  // Textos que ESA familia aceptó en el portal (matricula.html v2.5.0+ guarda m.textosAceptados).
+  // Mismos límites que el editor de index; si una parte no cumple, se usa el texto propio del paquete para esa parte.
+  function textosDe(m) {
+    var T = (m && m.textosAceptados && typeof m.textosAceptados === 'object') ? m.textosAceptados : null;
+    var docs = DOCS.map(function (d) {
+      var t = T && T[d.key];
+      var pts = (t && Array.isArray(t.puntos)) ? t.puntos.map(function (p) { return corta(p, 200); }).filter(function (p) { return p.length >= 3; }).slice(0, 5) : [];
+      if (!t || !pts.length || limpiar(t.titulo).length < 3) return { key: d.key, titulo: d.titulo, ref: d.ref, color: d.color, resumen: d.resumen, puntos: null };
+      return { key: d.key, titulo: corta(t.titulo, 90), ref: corta(t.ley, 120), color: d.color, resumen: '', puntos: pts };
+    });
+    var ti = T && T.imagen;
+    var imagen = (ti && limpiar(ti.texto).length >= 10) ? { texto: corta(ti.texto, 400), si: corta(ti.si, 120), no: corta(ti.no, 120) } : null;
+    var extras = EXTRAS.map(function (d) {
+      var t = T && T[d.key], x = (t && limpiar(t.texto).length >= 10) ? corta(t.texto, 250) : '';
+      return { key: d.key, titulo: d.titulo, ref: d.ref, color: d.color, resumen: x || d.resumen };
+    });
+    var v = m && m.documentosVersion, vtxt = '';
+    if (v === 'base') vtxt = 'versión original';
+    else if (v && !isNaN(Number(v))) { var fh = fHora(Number(v)); vtxt = 'versión del ' + fh[0] + ' ' + fh[1]; }
+    return { docs: docs, imagen: imagen, extras: extras, version: vtxt };
+  }
 
   // Contratantes (los que firman el contrato): v2.2.0 trae `contratantes`; v2.1.0 trae signedBy/signed2By
   function contratantes(m) {
@@ -91,28 +146,28 @@
 
   // ─── Piezas comunes ───
   function iniciales(I) { return (I.corto || 'LM').split(/\s+/).filter(function (w) { return w.length > 2; }).slice(0, 3).map(function (w) { return w[0]; }).join(''); }
-  function encabezado(I, titulo, sub, derecha) {
+  function encabezado(I, titulo, sub, derecha, tituloEn) {
     var dcha;
     if (derecha === 'foto') dcha = '<div class="lm-foto"><div class="ico">👤</div>FOTO<br>3 × 4 cm</div>';
-    else dcha = '<div class="lm-numbox"><div class="l">' + esc(derecha.l) + '</div>' + (derecha.v ? '<div class="v">' + esc(derecha.v) + '</div>' : '<div class="v vacio"></div>') + '</div>';
+    else dcha = '<div class="lm-numbox"><div class="l">' + esc(derecha.l) + (BIL && derecha.e ? '<br><span class="en">' + esc(derecha.e) + '</span>' : '') + '</div>' + (derecha.v ? '<div class="v">' + esc(derecha.v) + '</div>' : '<div class="v vacio"></div>') + '</div>';
     return '<div class="lm-head' + (derecha === 'foto' ? '' : ' sin-foto') + '">' +
       '<div class="lm-logo">' + (I.logo ? '<img src="' + esc(I.logo) + '" alt="Logo">' : '<span class="mono">' + esc(iniciales(I)) + '</span>') + '</div>' +
       '<div class="lm-centro"><div class="lm-inst">INSTITUCIÓN EDUCATIVA TÉCNICA</div><div class="lm-nombre">' + esc(I.corto) + '</div>' +
       '<div class="lm-sub">' + esc(I.ciudad) + ' · Colombia' + (I.nit ? ' · NIT ' + esc(I.nit) : '') + (I.dane ? ' · DANE ' + esc(I.dane) : '') + '</div>' +
-      '<div class="lm-titulo">' + esc(titulo) + '</div>' + (sub ? '<div class="lm-anio">' + esc(sub) + '</div>' : '') + '</div>' +
+      '<div class="lm-titulo">' + esc(titulo) + '</div>' + (BIL && tituloEn ? '<div class="lm-titulo-en">' + esc(tituloEn) + '</div>' : '') + (sub ? '<div class="lm-anio">' + esc(sub) + '</div>' : '') + '</div>' +
       dcha + '</div><div class="lm-franja"><span></span><span></span><span></span></div>';
   }
   // Recuadro de ayuda en lenguaje sencillo (no hace parte del texto legal)
   function guia(icono, html) { return '<div class="lm-guia"><span class="ico">' + icono + '</span><div>' + html + '</div></div>'; }
   // Título de sección con número y una ayuda corta a la derecha
-  function sec(n, titulo, ayuda) {
-    return '<div class="lm-sec"><span class="n">' + n + '</span><span class="t">' + esc(titulo) + '</span>' + (ayuda ? '<span class="a">' + esc(ayuda) + '</span>' : '') + '</div>';
+  function sec(n, titulo, ayuda, e) {
+    return '<div class="lm-sec"><span class="n">' + n + '</span><span class="t">' + esc(titulo) + en(e) + '</span>' + (ayuda ? '<span class="a">' + esc(ayuda) + '</span>' : '') + '</div>';
   }
   function firma(nombre, doc, rol, huella) {
     return '<div class="lm-firma"><div class="lm-firma-zona"><div class="lm-firma-linea"></div>' + (huella ? '<div class="lm-huella">HUELLA<br><small>índice der.</small></div>' : '') + '</div>' +
       '<div class="n">' + esc(nombre || '') + '</div><div class="d">' + esc(doc || '') + '</div><div class="r">' + esc(rol) + '</div></div>';
   }
-  function celda(cls, l, v) { return '<div class="lm-c ' + cls + '"><div class="l">' + esc(l) + '</div><div class="v">' + esc(v || '') + '</div></div>'; }
+  function celda(cls, l, v, e) { return '<div class="lm-c ' + cls + '"><div class="l">' + esc(l) + en(e) + '</div><div class="v">' + esc(v || '') + '</div></div>'; }
   function espacio(cls) { return '<span class="lm-blank ' + (cls || '') + '"></span>'; }
   function rector(I) { return I.rector ? I.rector.toUpperCase() : I.cargoRector; }
 
@@ -133,41 +188,42 @@
     if (firmas.length < 2) firmas.push(firma('SECRETARÍA ACADÉMICA', ' ', 'Registro en libro', false));
     firmas.push(firma(rector(I), ' ', I.cargoRector + ' · Firma y sello', false));
 
-    var docs = DOCS.concat(EXTRAS).map(function (d) { return '<div><span class="lm-ok">✓</span><span>' + esc(d.titulo) + (d.ref ? ' <small>' + esc(d.ref) + '</small>' : '') + '</span></div>'; });
+    var TX = textosDe(m);
+    var docs = TX.docs.concat(TX.extras).map(function (d) { return '<div><span class="lm-ok">✓</span><span>' + esc(d.titulo) + (d.ref ? ' <small>' + esc(d.ref) + '</small>' : '') + '</span></div>'; });
     docs.push('<div>' + (m.autorizaImagen === false ? '<span class="lm-ok no">✕</span><span>Uso de imagen: <b class="rojo">NO autoriza</b></span>'
       : (m.autorizaImagen === true ? '<span class="lm-ok">✓</span><span>Uso de imagen: <b>Sí autoriza</b></span>'
       : '<span class="lm-ok gris">?</span><span>Uso de imagen: ☐ Sí autoriza &nbsp; ☐ No autoriza</span>')) + '</div>');
 
     return '<div class="pm-hoja">' +
-      encabezado(I, 'FICHA DE MATRÍCULA', 'AÑO LECTIVO ' + A, 'foto') +
+      encabezado(I, 'FICHA DE MATRÍCULA', 'AÑO LECTIVO ' + A + (BIL ? ' · SCHOOL YEAR ' + A : ''), 'foto', 'Enrollment Form') +
       '<div class="lm-barra">' +
-        '<div><span class="l">N° de matrícula</span><span class="v num">' + esc(num) + '</span></div>' +
-        '<div><span class="l">Grado</span><span class="v"><span class="grado">' + esc(m.grade || '') + '</span></span></div>' +
-        '<div><span class="l">Tipo de estudiante</span><span class="v">' + esc(tipoTxt(m)) + '</span></div>' +
-        '<div><span class="l">Fecha de matrícula</span><span class="v num">' + esc(fCorta(m.signedDate || '')) + '</span></div>' +
-        '<div><span class="l">Año lectivo</span><span class="v num">' + esc(A) + '</span></div>' +
-        '<div><span class="l">Periodo de matrícula</span><span class="v">' + esc(periodo) + '</span></div>' +
-        '<div><span class="l">Jornada</span><span class="v">' + esc(m.shift || '') + '</span></div>' +
+        '<div><span class="l">N° de matrícula' + en('Enrollment No.') + '</span><span class="v num">' + esc(num) + '</span></div>' +
+        '<div><span class="l">Grado' + en('Grade') + '</span><span class="v">' + gradoHtml(m.grade) + '</span></div>' +
+        '<div><span class="l">Tipo de estudiante' + en('Student type') + '</span><span class="v">' + esc(tipoTxt(m)) + '</span></div>' +
+        '<div><span class="l">Fecha de matrícula' + en('Enrollment date') + '</span><span class="v num">' + esc(fCorta(m.signedDate || '')) + '</span></div>' +
+        '<div><span class="l">Año lectivo' + en('School year') + '</span><span class="v num">' + esc(A) + '</span></div>' +
+        '<div><span class="l">Periodo de matrícula' + en('Period') + '</span><span class="v">' + esc(periodo) + '</span></div>' +
+        '<div><span class="l">Jornada' + en('Shift') + '</span><span class="v">' + esc(m.shift || '') + '</span></div>' +
         '<div><span class="l">Folio <i>(lo llena la secretaría)</i></span><span class="v"></span></div>' +
       '</div>' +
       guia('👀', '<b>Antes de firmar, revisen los datos.</b> Si algo está mal o falta, escríbanlo en <b>Observaciones</b> (sección 4) y la secretaría lo corrige.') +
-      sec(1, 'Datos del estudiante', 'Como aparecen en el documento de identidad') + '<div class="lm-grid">' +
-        celda('s3', 'Apellidos', apellidos || nombreEst(m)) + celda('s3 fin', 'Nombres', nombres) +
-        celda('s2', 'Tipo de documento', m.docType) + celda('s2', 'Número de documento', docEst(m)) + celda('s2 fin', 'Lugar de expedición', m.docExpedition) +
-        celda('s2', 'Fecha de nacimiento', fCorta(m.birthDate || '')) + celda('s1', 'Edad', edad(m.birthDate)) + celda('s1', 'Género', m.gender) + celda('s2 fin', 'Lugar de nacimiento', m.birthPlace) +
-        celda('s1', 'RH', m.bloodType) + celda('s2', 'EPS / Seguro', m.insurance) + celda('s1', 'Estrato', m.stratum) + celda('s2 fin', 'SISBÉN', m.sisben) +
-        celda('s4', 'Dirección · Barrio / Vereda', [m.address, m.neighborhood].filter(Boolean).join(' · ')) + celda('s2 fin', 'Teléfono de contacto', tel) +
-        celda('s2', 'Grado anterior', m.previousGrade) + celda('s4 fin', 'Institución de procedencia', m.previousSchool || (ant ? 'I.E.T. Liceo Moderno Suesca' : '')) +
+      sec(1, 'Datos del estudiante', 'Como aparecen en el documento de identidad', 'Student information') + '<div class="lm-grid">' +
+        celda('s3', 'Apellidos', apellidos || nombreEst(m), 'Last names') + celda('s3 fin', 'Nombres', nombres, 'First names') +
+        celda('s2', 'Tipo de documento', m.docType, 'ID type') + celda('s2', 'Número de documento', docEst(m), 'ID number') + celda('s2 fin', 'Lugar de expedición', m.docExpedition, 'Place of issue') +
+        celda('s2', 'Fecha de nacimiento', fCorta(m.birthDate || ''), 'Date of birth') + celda('s1', 'Edad', edad(m.birthDate), 'Age') + celda('s1', 'Género', m.gender, 'Gender') + celda('s2 fin', 'Lugar de nacimiento', m.birthPlace, 'Place of birth') +
+        celda('s1', 'RH', m.bloodType, 'Blood type') + celda('s2', 'EPS / Seguro', m.insurance, 'Health insurance') + celda('s1', 'Estrato', m.stratum, 'Stratum') + celda('s2 fin', 'SISBÉN', m.sisben) +
+        celda('s4', 'Dirección · Barrio / Vereda', [m.address, m.neighborhood].filter(Boolean).join(' · '), 'Address') + celda('s2 fin', 'Teléfono de contacto', tel, 'Contact phone') +
+        celda('s2', 'Grado anterior', gradoTxt(m.previousGrade), 'Previous grade') + celda('s4 fin', 'Institución de procedencia', m.previousSchool || (ant ? 'I.E.T. Liceo Moderno Suesca' : ''), 'Previous school') +
       '</div>' +
-      sec(2, 'Datos de los padres', 'Quienes firman el contrato de matrícula') +
-      '<table class="lm-tabla"><thead><tr><th style="width:22mm">Parentesco</th><th>Nombre completo</th><th style="width:24mm">Cédula</th><th style="width:23mm">Celular</th><th style="width:42mm">Correo electrónico</th><th style="width:19mm;text-align:center">¿Firma el contrato?</th></tr></thead><tbody>' +
-        '<tr><td class="rol">Padre</td><td class="nom">' + esc(limpiar(m.fatherName).toUpperCase()) + '</td><td class="mono">' + esc(docPadre) + '</td><td class="mono">' + esc(m.fatherPhone || '') + '</td><td class="mail">' + esc(m.fatherEmail || '') + '</td><td class="c">' + firmaPara('Padre') + '</td></tr>' +
-        '<tr><td class="rol">Madre</td><td class="nom">' + esc(limpiar(m.motherName).toUpperCase()) + '</td><td class="mono">' + esc(docMadre) + '</td><td class="mono">' + esc(m.motherPhone || '') + '</td><td class="mail">' + esc(m.motherEmail || '') + '</td><td class="c">' + firmaPara('Madre') + '</td></tr>' +
-        (rep ? '<tr><td class="rol">Repr. legal</td><td class="nom">' + esc(rep.nombre) + (rep.parentesco ? ' <small>(' + esc(rep.parentesco) + ')</small>' : '') + '</td><td class="mono">' + esc(rep.doc) + '</td><td class="mono">' + esc(rep.celular) + '</td><td class="mail"><i>Tiene la custodia</i></td><td class="c"><span class="pill si">✓ Sí</span></td></tr>' : '') +
+      sec(2, 'Datos de los padres', 'Quienes firman el contrato de matrícula', "Parents' information") +
+      '<table class="lm-tabla"><thead><tr><th style="width:22mm">Parentesco' + en('Relationship') + '</th><th>Nombre completo' + en('Full name') + '</th><th style="width:24mm">Cédula' + en('ID No.') + '</th><th style="width:23mm">Celular' + en('Mobile') + '</th><th style="width:42mm">Correo electrónico' + en('Email') + '</th><th style="width:19mm;text-align:center">¿Firma el contrato?' + en('Signs?') + '</th></tr></thead><tbody>' +
+        '<tr><td class="rol">Padre' + en('Father') + '</td><td class="nom">' + esc(limpiar(m.fatherName).toUpperCase()) + '</td><td class="mono">' + esc(docPadre) + '</td><td class="mono">' + esc(m.fatherPhone || '') + '</td><td class="mail">' + esc(m.fatherEmail || '') + '</td><td class="c">' + firmaPara('Padre') + '</td></tr>' +
+        '<tr><td class="rol">Madre' + en('Mother') + '</td><td class="nom">' + esc(limpiar(m.motherName).toUpperCase()) + '</td><td class="mono">' + esc(docMadre) + '</td><td class="mono">' + esc(m.motherPhone || '') + '</td><td class="mail">' + esc(m.motherEmail || '') + '</td><td class="c">' + firmaPara('Madre') + '</td></tr>' +
+        (rep ? '<tr><td class="rol">Repr. legal' + en('Legal rep.') + '</td><td class="nom">' + esc(rep.nombre) + (rep.parentesco ? ' <small>(' + esc(rep.parentesco) + ')</small>' : '') + '</td><td class="mono">' + esc(rep.doc) + '</td><td class="mono">' + esc(rep.celular) + '</td><td class="mail"><i>Tiene la custodia</i></td><td class="c"><span class="pill si">✓ Sí</span></td></tr>' : '') +
       '</tbody></table>' +
-      sec(3, 'Documentos aceptados', 'Aceptados en el portal y en el acta de compromiso') + '<div class="lm-docs">' + docs.join('') + '</div>' +
-      sec(4, 'Observaciones', 'Correcciones o datos que faltan') + '<div class="lm-obs"><div class="linea"></div><div class="linea"></div><div class="linea"></div></div>' +
-      sec(5, 'Firmas', '') + '<div class="lm-firmas" style="grid-template-columns:repeat(' + firmas.length + ',1fr)">' + firmas.join('') + '</div>' +
+      sec(3, 'Documentos aceptados', 'Aceptados en el portal y en el acta de compromiso', 'Accepted documents') + '<div class="lm-docs">' + docs.join('') + '</div>' +
+      sec(4, 'Observaciones', 'Correcciones o datos que faltan', 'Notes') + '<div class="lm-obs"><div class="linea"></div><div class="linea"></div><div class="linea"></div></div>' +
+      sec(5, 'Firmas', '', 'Signatures') + '<div class="lm-firmas" style="grid-template-columns:repeat(' + firmas.length + ',1fr)">' + firmas.join('') + '</div>' +
       '<div class="lm-pie">' + esc(I.corto) + ' · Libro de Matrícula · Año Lectivo ' + esc(A) + ' · N° <b>' + esc(num) + '</b></div>' +
     '</div>';
   }
@@ -185,13 +241,22 @@
       ' los siguientes compromisos para el año lectivo <b>' + esc(A) + '</b>, que también ' + (dos ? 'aceptamos' : 'acepté') + ' en el portal de matrícula de la institución:';
 
     var imgOk = m.autorizaImagen;
-    var filas = DOCS.map(function (d) { return [d, d.resumen, '<span class="pill si">✓ Acepta</span>']; });
-    filas.push([IMAGEN, imgOk === false ? IMAGEN.no : (imgOk === true ? IMAGEN.si : 'Decisión no registrada en el portal. Marcar en la oficina antes de firmar.'),
+    var TX = textosDe(m);
+    // Si la familia aceptó textos largos, el acta se compacta para seguir cabiendo en una hoja carta
+    var peso = TX.docs.reduce(function (a, d) { return a + (d.puntos ? d.puntos.join(' ').length + 40 * d.puntos.length : d.resumen.length) + d.titulo.length * 3; }, 0) +
+      (TX.imagen ? TX.imagen.texto.length : 0) + TX.extras.reduce(function (a, d) { return a + d.resumen.length; }, 0);
+    var compacta = peso > 3600;
+    var cuerpoDoc = function (d) { return d.puntos ? '<ul class="pts">' + d.puntos.map(function (p) { return '<li>' + esc(p) + '</li>'; }).join('') + '</ul>' : esc(d.resumen); };
+    var filas = TX.docs.map(function (d) { return [d, cuerpoDoc(d), '<span class="pill si">✓ Acepta</span>']; });
+    var imgTxt;
+    if (TX.imagen) imgTxt = esc(TX.imagen.texto) + '<div class="dec">' + (imgOk === false ? '<b class="rojo">NO AUTORIZAN:</b> ' + esc(TX.imagen.no) : (imgOk === true ? '<b>SÍ AUTORIZAN:</b> ' + esc(TX.imagen.si) : 'Decisión no registrada en el portal. Marcar en la oficina antes de firmar.')) + '</div>';
+    else imgTxt = esc(imgOk === false ? IMAGEN.no : (imgOk === true ? IMAGEN.si : 'Decisión no registrada en el portal. Marcar en la oficina antes de firmar.'));
+    filas.push([IMAGEN, imgTxt,
       imgOk === false ? '<span class="pill no">✕ No autoriza</span>' : (imgOk === true ? '<span class="pill si">✓ Autoriza</span>' : '<span class="pill gris">☐ Sí&nbsp; ☐ No</span>')]);
-    EXTRAS.forEach(function (d) { filas.push([d, d.resumen, '<span class="pill si">✓ Acepta</span>']); });
+    TX.extras.forEach(function (d) { filas.push([d, esc(d.resumen), '<span class="pill si">✓ Acepta</span>']); });
     var tabla = filas.map(function (r, i) {
       var d = r[0];
-      return '<tr><td class="num"><span style="background:' + d.color + '">' + (i + 1) + '</span></td><td class="doc">' + esc(d.titulo) + (d.ref ? '<small>' + esc(d.ref) + '</small>' : '') + '</td><td class="txt">' + esc(r[1]) + '</td><td class="ok">' + r[2] + '</td></tr>';
+      return '<tr><td class="num"><span style="background:' + d.color + '">' + (i + 1) + '</span></td><td class="doc">' + esc(d.titulo) + (d.ref ? '<small>' + esc(d.ref) + '</small>' : '') + '</td><td class="txt">' + r[1] + '</td><td class="ok">' + r[2] + '</td></tr>';
     }).join('');
 
     var nota = '';
@@ -202,21 +267,21 @@
     var bl1 = C.map(function (c) { return firma(c.nombre, c.doc ? 'C.C. ' + c.doc : '', rolTxt(c) + ' · Contratante', true); });
     var bl2 = [firma(nombre, (m.docType || 'Doc.') + ' ' + docEst(m), 'Estudiante', false), firma(rector(I), ' ', I.cargoRector + ' · Firma y sello', false)];
 
-    return '<div class="pm-hoja">' +
-      encabezado(I, 'ACTA DE COMPROMISO', 'MATRÍCULA · AÑO LECTIVO ' + A, { l: 'N° MATRÍCULA', v: num }) +
+    return '<div class="pm-hoja' + (compacta ? ' acta-compacta' : '') + '">' +
+      encabezado(I, 'ACTA DE COMPROMISO', 'MATRÍCULA · AÑO LECTIVO ' + A, { l: 'N° MATRÍCULA', e: 'Enrollment No.', v: num }, 'Commitment Agreement') +
       '<div class="ac-datos">' +
-        '<div class="g2"><span class="l">Estudiante</span><span class="v">' + esc(nombre) + '</span></div>' +
-        '<div><span class="l">Documento</span><span class="v num">' + esc((m.docType || '') + ' ' + docEst(m)) + '</span></div>' +
-        '<div><span class="l">Grado</span><span class="v"><span class="grado">' + esc(m.grade || '') + '</span></span></div>' +
-        '<div><span class="l">Año lectivo</span><span class="v num">' + esc(A) + '</span></div>' +
+        '<div class="g2"><span class="l">Estudiante' + en('Student') + '</span><span class="v">' + esc(nombre) + '</span></div>' +
+        '<div><span class="l">Documento' + en('ID') + '</span><span class="v num">' + esc((m.docType || '') + ' ' + docEst(m)) + '</span></div>' +
+        '<div><span class="l">Grado' + en('Grade') + '</span><span class="v">' + gradoHtml(m.grade) + '</span></div>' +
+        '<div><span class="l">Año lectivo' + en('School year') + '</span><span class="v num">' + esc(A) + '</span></div>' +
       '</div>' +
       guia('📝', '<b>¿Qué es esta hoja?</b> Es el resumen de lo que ' + (dos ? 'ustedes aceptaron' : 'usted aceptó') + ' en el portal de matrícula. Léanla con calma; si están de acuerdo, firman al final: ' + (dos ? 'los padres' : 'el contratante') + ' con huella, el (la) estudiante y la rectoría.') +
       '<div class="acta-cuerpo">' + intro + '</div>' +
-      '<table class="acta-tabla"><thead><tr><th style="width:8mm"></th><th style="width:38mm">Compromiso</th><th>Qué significa</th><th style="width:24mm;text-align:center">Decisión</th></tr></thead><tbody>' + tabla + '</tbody></table>' +
+      '<table class="acta-tabla"><thead><tr><th style="width:8mm"></th><th style="width:38mm">Compromiso' + en('Commitment') + '</th><th>Lo que se acepta y se compromete a cumplir</th><th style="width:24mm;text-align:center">Decisión' + en('Decision') + '</th></tr></thead><tbody>' + tabla + '</tbody></table>' +
       '<div class="acta-declara"><b>Declaración:</b> con la firma de esta acta, ' + (dos ? 'los padres' : 'el (la) contratante') + ' y el (la) estudiante confirman en físico lo aceptado en el portal y se comprometen a cumplir el Manual de Convivencia, el PEI y los compromisos académicos, económicos y de corresponsabilidad aquí descritos durante el año lectivo ' + esc(A) + '. La matrícula queda en firme con la firma de la rectoría.' + nota + '</div>' +
       '<div class="lm-firmas' + (bl1.length === 1 ? ' uno' : '') + '" style="grid-template-columns:repeat(' + bl1.length + ',1fr)">' + bl1.join('') + '</div>' +
       '<div class="lm-firmas fila2" style="grid-template-columns:1fr 1fr">' + bl2.join('') + '</div>' +
-      '<div class="lm-pie">Aceptación digital en el portal: ' + esc(fh[0] ? fh.join(' · ') : 'sin registro') + ' · Matrícula N° <b>' + esc(num) + '</b></div>' +
+      '<div class="lm-pie">Aceptación digital en el portal: ' + esc(fh[0] ? fh.join(' · ') : 'sin registro') + (TX.version ? ' · Textos: ' + esc(TX.version) : '') + ' · Matrícula N° <b>' + esc(num) + '</b></div>' +
     '</div>';
   }
 
@@ -234,7 +299,7 @@
     };
     var fechaBlanco = 'el día ' + espacio('w8') + ' del mes de ' + espacio('w25') + ' del año ' + espacio('w12');
     return '<div class="pm-hoja">' +
-      encabezado(I, 'PAGARÉ EN BLANCO Y CARTA DE INSTRUCCIONES', 'GARANTÍA DE PAGO · FORMATO ESTÁNDAR', { l: 'PAGARÉ N°', v: '' }) +
+      encabezado(I, 'PAGARÉ EN BLANCO Y CARTA DE INSTRUCCIONES', 'GARANTÍA DE PAGO · FORMATO ESTÁNDAR', { l: 'PAGARÉ N°', e: 'Note No.', v: '' }, 'Promissory Note and Letter of Instructions') +
       guia('💡', '<b>Nota para la familia</b> <i>(no hace parte del pagaré)</i>: esta hoja es una <b>garantía de pago</b>. Se firma en blanco y <b>solo se llena si quedan valores sin pagar</b> de matrícula o pensiones, siguiendo las reglas de la carta de instrucciones de abajo. ' +
         '<b>Se firma una sola vez:</b> sirve para los años siguientes mientras el (la) estudiante siga en la institución y los firmantes sean los mismos.') +
       '<div class="pg-cuerpo">' +
@@ -302,6 +367,12 @@
     '.lm-barra .v, .ac-datos .v { display: block; font-size: 9pt; font-weight: 700; color: #1a237e; margin-top: 0.5mm; min-height: 4mm; }',
     '.v.num { font-family: "JetBrains Mono", monospace; }',
     '.grado { display: inline-block; background: #1a237e; color: #fff; padding: 0.3mm 3.5mm; border-radius: 5mm; font-size: 8.4pt; letter-spacing: 0.04em; }',
+    /* Bilingüismo: la traducción va al lado, pequeña y gris; el español manda */
+    '.pm-hoja .en { font-weight: 500; font-style: italic; color: #94a3b8; text-transform: none; letter-spacing: 0; font-size: 0.92em; }',
+    '.lm-sec .t .en { color: #6b7cc4; font-size: 0.8em; margin-left: 1mm; }',
+    '.acta-tabla th .en, .lm-head .en { color: rgba(255,255,255,.75); }',
+    '.grado-en { font-size: 7.4pt; font-style: italic; color: #475569; font-weight: 600; white-space: nowrap; }',
+    '.lm-titulo-en { font-size: 7pt; font-style: italic; margin-top: 1mm; opacity: 0.9; letter-spacing: 0.04em; }',
     /* Secciones */
     '.lm-sec { display: flex; align-items: center; gap: 2.5mm; background: #eef2ff; color: #1a237e; padding: 1.3mm 4mm; border-top: 0.3mm solid #c7d2fe; border-bottom: 0.4mm solid #1a237e; }',
     '.lm-sec .n { display: inline-flex; width: 5mm; height: 5mm; border-radius: 50%; background: #ff5a00; color: #fff; font-size: 7.5pt; font-weight: 800; align-items: center; justify-content: center; flex-shrink: 0; }',
@@ -364,6 +435,10 @@
     '.acta-tabla td.doc { font-weight: 800; color: #1a237e; line-height: 1.25; }',
     '.acta-tabla td.doc small { display: block; font-weight: 600; color: #64748b; font-size: 6.4pt; margin-top: 0.5mm; }',
     '.acta-tabla td.txt { color: #334155; }',
+    '.acta-tabla ul.pts { margin: 0; padding-left: 4mm; } .acta-tabla ul.pts li { margin: 0 0 0.4mm; }',
+    '.acta-tabla .dec { margin-top: 0.8mm; }',
+    '.acta-compacta .lm-guia { display: none; } .acta-compacta .acta-tabla { font-size: 7.8pt; } .acta-compacta .acta-tabla td { padding: 1mm 1.6mm; line-height: 1.28; }',
+    '.acta-compacta .acta-cuerpo { font-size: 8.3pt; line-height: 1.4; padding-top: 2mm; } .acta-compacta .acta-declara { font-size: 7.8pt; line-height: 1.4; } .acta-compacta .lm-firma-linea { height: 11mm; } .acta-compacta .lm-huella { height: 14mm; }',
     '.acta-tabla td.ok { text-align: center; }',
     '.acta-declara { margin: 2.5mm 6mm 0; padding: 2mm 3.5mm; background: #fff7ed; border: 0.3mm solid #fdba74; border-radius: 1.5mm; font-size: 8.2pt; line-height: 1.5; color: #7c2d12; }',
     /* Pagaré */
@@ -391,6 +466,7 @@
   var GEN = { ficha: ficha, acta: acta, pagare: pagare };
   function hojas(m, inst, cuales) {
     cuales = cuales || ['ficha', 'acta', 'pagare'];
+    BIL = !(inst && inst.bilingue === false);
     return cuales.map(function (k) { return GEN[k](m, inst); }).join('');
   }
 
@@ -424,5 +500,5 @@
     return w;
   }
 
-  global.PaqueteMatricula = { version: VERSION, css: CSS, ficha: ficha, acta: acta, pagare: pagare, hojas: hojas, documento: documento, imprimir: imprimir, contratantes: contratantes, DOCS: DOCS, IMAGEN: IMAGEN, EXTRAS: EXTRAS };
+  global.PaqueteMatricula = { version: VERSION, gradoIngles: gradoIngles, css: CSS, ficha: ficha, acta: acta, pagare: pagare, hojas: hojas, documento: documento, imprimir: imprimir, contratantes: contratantes, DOCS: DOCS, IMAGEN: IMAGEN, EXTRAS: EXTRAS };
 })(typeof window !== 'undefined' ? window : this);
